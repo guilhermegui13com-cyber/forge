@@ -272,7 +272,7 @@ function Cart({ cart, products, update, changeVariant }) {
   const lines = cart.map((line) => {
     const product = products.find(({ id }) => id === line.productId);
     const variant = product.variants.find(({ id }) => id === line.variantId);
-    return { ...line, product, variant };
+    return { ...line, product, variant, listings: getListings(product, variant) };
   });
   const message = [
     'Olá, Forge! Gostaria de consultar estas peças:',
@@ -286,7 +286,7 @@ function Cart({ cart, products, update, changeVariant }) {
       <a className="button primary" href="#catalogo">Explorar catálogo <ArrowRight size={17} aria-hidden="true" /></a>
     </div> : <div className="cart-grid">
       <div className="cart-items">
-        {lines.map(({ product, variant, quantity }) => <article className="panel cart-item" key={product.id + ':' + variant.id}>
+        {lines.map(({ product, variant, quantity, listings }) => <article className="panel cart-item" key={product.id + ':' + variant.id}>
           <img src={productImage(product.image)} alt="" />
           <div>
             <h2>{product.name}</h2>
@@ -304,16 +304,26 @@ function Cart({ cart, products, update, changeVariant }) {
               </div>
               <button className="icon-button" aria-label="Remover item" onClick={() => update(product.id, variant.id, 0)}><Trash2 size={18} /></button>
             </div>
-            <div className="listing-links">
-              {getListings(product, variant).map(({ key, name, url }) => <External key={key} href={url}>Abrir anúncio na {name}</External>)}
-            </div>
+            {listings.length > 0 ? (
+              <div className="cart-listings" role="group" aria-label={'Anúncios de ' + product.name + ' — ' + variant.name}>
+                {listings.map(({ key, url }) => (
+                  <External key={key} className="button" href={url}>
+                    {key === 'shopee' ? 'Abrir anúncio na Shopee' : 'Abrir anúncio no Mercado Livre'}
+                  </External>
+                ))}
+              </div>
+            ) : <p>Sem anúncio cadastrado para esta variação.</p>}
           </div>
         </article>)}
       </div>
       <aside className="panel checkout">
         <h2>Como quer comprar?</h2>
         <External className="button primary" href={storeLinks.whatsapp + '?text=' + encodeURIComponent(message)}>Enviar seleção pelo WhatsApp</External>
-        <p>Os anúncios dos marketplaces aparecem em cada item quando disponíveis.</p>
+        <p>A mensagem inclui todos os itens, variações e quantidades. Você pode revisar antes de enviar.</p>
+        <div className="checkout-marketplaces">
+          <h3>Shopee e Mercado Livre</h3>
+          <p>Abra os anúncios nos itens do carrinho. Em cada marketplace, selecione a variação e a quantidade e adicione o item ao carrinho da plataforma.</p>
+        </div>
         <External className="button" href={storeLinks.shopee}>Loja oficial na Shopee</External>
       </aside>
     </div>}
