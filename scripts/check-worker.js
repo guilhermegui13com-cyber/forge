@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { provision } from '../worker/credentials.js';
+import { provisionRandom } from '../worker/credentials.js';
 
 const portReservation = createServer().listen(0, '127.0.0.1');
 await once(portReservation, 'listening');
@@ -19,8 +18,9 @@ const state = join(path, 'state');
 const envFile = join(path, 'worker.vars');
 const cli = 'node_modules/wrangler/bin/wrangler.js';
 const email = 'fixture@example.test';
-const password = randomBytes(24).toString('hex');
-const credential = Buffer.from(JSON.stringify(provision(email, password))).toString('base64url');
+const generated = provisionRandom(email);
+const password = generated.password;
+const credential = Buffer.from(JSON.stringify(generated.credential)).toString('base64url');
 writeFileSync(envFile, 'FORGE_OWNER_CREDENTIAL=' + credential + '\n', { mode: 0o600 });
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' };
 let worker;
@@ -57,10 +57,6 @@ const api = (route, method = 'GET', input, extra = {}) => fetch(origin + '/api' 
   body: method === 'GET' ? undefined : JSON.stringify(input ?? {}),
 });
 const ascii = Buffer.from('solid test\nfacet normal 0 0 1\n outer loop\n vertex 0 0 0\n vertex 2 0 0\n vertex 0 1 1\n endloop\nendfacet\nendsolid test\n');
-const binary = Buffer.alloc(134);
-binary.write('solid binary header');
-binary.writeUInt32LE(1, 80);
-[0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 1].forEach((value, index) => binary.writeFloatLE(value, 84 + index * 4));
 const file = data => ({ filename: 'preview.stl', data: data.toString('base64') });
 const model = { name: 'Peça de teste', description: 'Amostra descartável', image: 'vaso.jpg', url: 'https://example.com/model' };
 
@@ -93,17 +89,14 @@ async function checkBrowser() {
     await page.goto(origin + '/#painel');
     await page.getByRole('button', { name: 'Gerenciar acervo' }).click();
     await page.getByRole('button', { name: 'Editar modelo Modelo do painel' }).click();
-    await page.getByLabel(/Prévia STL opcional/).setInputFiles({ name: 'fixture.stl', buffer: binary, mimeType: 'application/octet-stream' });
-    await page.getByRole('button', { name: 'Salvar modelo' }).click();
-    await page.getByText('Modelo publicado na galeria.').waitFor();
-    await page.getByRole('link', { name: 'Galeria 3D', exact: true }).click();
-    await page.getByRole('button', { name: 'Modelo do painel', exact: true }).click();
-    assert.equal(geometryRequests.length, 0);
+    assert.equal(await page.getByLabel(/Prévia STL opcional/).count(), 0);
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+    await page.goto(origin + '/#galeria');
+    await page.getByRole('button', { name: 'Vaso espiral' }).click();
     const geometryResponse = page.waitForResponse(response => /\/preview\?/.test(response.url()) && response.ok());
     await page.getByRole('button', { name: 'Girar modelo' }).click();
     await geometryResponse;
     await page.getByRole('button', { name: 'Aproximar' }).click();
-    assert.equal(geometryRequests.length, 1);
     await page.goto(origin + '/#painel');
     await page.getByRole('button', { name: 'Gerenciar acervo' }).click();
     page.once('dialog', dialog => dialog.accept());
@@ -113,7 +106,7 @@ async function checkBrowser() {
     await page.getByRole('heading', { name: 'A Forge em 360°' }).waitFor();
     await page.getByRole('button', { name: 'Vaso espiral' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Modelo do painel' }).count(), 0);
-    console.log('Chromium: cadastro do link, upload opcional, carregamento sob demanda, zoom e remoção pelo painel aprovados.');
+    console.log('Chromium: cadastro do link, carregamento sob demanda, zoom e remoção pelo painel aprovados.');
   } finally {
     await browser.close();
   }
@@ -152,17 +145,7 @@ try {
   assert.equal(entry.image, model.image);
   assert.equal(entry.url, model.url);
 
-  const withAscii = await api('/owner/models/' + entry.id, 'PUT', { ...model, image: '', preview: file(ascii) }, csrf);
-  assert.equal(withAscii.status, 200, await withAscii.clone().text());
-  const updated = await withAscii.json();
-  const thumbnail = await fetch(origin + updated.thumbnail);
-  assert.equal(thumbnail.headers.get('Content-Type'), 'image/png');
-  const mesh = await fetch(origin + updated.geometry);
-  assert.equal(Buffer.from(await mesh.arrayBuffer()).readUInt32LE(80), 1);
-
-  const withBinary = await api('/owner/models', 'POST', { ...model, name: 'Binário', preview: file(binary) }, csrf);
-  assert.equal(withBinary.status, 201, await withBinary.clone().text());
-  const binaryEntry = await withBinary.json();
+  assert.equal((await api('/owner/models/' + entry.id, 'PUT', { ...model, preview: file(ascii) }, csrf)).status, 400);
   const product = await api('/owner/products', 'POST', {
     name: 'Teste', image: 'vaso.jpg', variants: [{ name: 'Amarelo' }], listings: {},
   }, csrf);
@@ -172,19 +155,19 @@ try {
   await stop();
   await start();
   assert.equal((await api('/owner/session', 'GET', undefined, { Cookie })).status, 200);
-  assert.equal((await fetch(origin + binaryEntry.geometry)).status, 200);
+  assert((await (await api('/models')).json()).some(item => item.id === entry.id));
   assert((await (await api('/products')).json()).some(product => product.id === saved.id));
   assert.equal((await api('/owner/models/' + entry.id, 'PUT', { ...model, description: 'Editada', removePreview: true }, csrf)).status, 200);
-  assert.equal((await fetch(origin + updated.geometry)).status, 404);
-  assert.equal((await api('/owner/models/' + binaryEntry.id, 'DELETE', {}, csrf)).status, 204);
-  assert.equal((await fetch(origin + binaryEntry.geometry)).status, 404);
+
+  assert.equal((await api('/owner/models/' + entry.id, 'DELETE', {}, csrf)).status, 204);
+  assert(!(await (await api('/models')).json()).some(item => item.id === entry.id));
   if (process.argv.includes('--browser')) await checkBrowser();
   assert.equal((await api('/owner/logout', 'POST', {}, csrf)).status, 204);
   assert.equal((await api('/owner/session', 'GET', undefined, { Cookie })).status, 401);
   let limited;
   for (let i = 0; i < 5; i++) limited = await api('/owner/login', 'POST', { email, password: 'wrong' });
   assert.equal(limited.status, 429);
-  console.log('Workers local: migrações, D1, R2, catálogo, sessão, CSRF, limitação, links, STL ASCII/binário, rejeições, edição e exclusão aprovados.');
+  console.log('Workers local: migrações, D1, catálogo, sessão, CSRF, limitação, links, links externos e rejeição de upload, edição e exclusão aprovados.');
 } finally {
   await stop();
   await sleep(300);

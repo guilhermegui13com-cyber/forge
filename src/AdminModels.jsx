@@ -17,9 +17,13 @@ export default function AdminModels({ request, session, act, pending, setNotice 
   const [models, setModels] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState(null);
+  const [upload, setUpload] = useState(false);
 
   function load() {
-    return request('/models').then(setModels);
+    return Promise.all([request('/models'), request('/owner/model-options')]).then(([items, options]) => {
+      setModels(items);
+      setUpload(options.upload);
+    });
   }
 
   useEffect(() => {
@@ -32,7 +36,7 @@ export default function AdminModels({ request, session, act, pending, setNotice 
     const input = Object.fromEntries(new FormData(form));
     void act(async () => {
       const body = { name: input.name, description: input.description, image: input.image, url: input.url };
-      if (input.preview.size) body.preview = await encodePreview(input.preview);
+      if (input.preview?.size) body.preview = await encodePreview(input.preview);
       else if (input.removePreview === 'on') body.removePreview = true;
       const path = editing.id ? '/owner/models/' + editing.id : '/owner/models';
       const saved = await request(path, { method: editing.id ? 'PUT' : 'POST', body, csrf: session.csrf });
@@ -83,9 +87,9 @@ export default function AdminModels({ request, session, act, pending, setNotice 
         <label>Link externo <small>Use uma página pública, como Google Drive, MakerWorld ou Printables.</small>
           <input name="url" type="url" defaultValue={editing.url} maxLength={2048} placeholder="https://" required={editing.id !== 'vaso-exemplo'} />
         </label>
-        <label>Prévia STL opcional <small>Até 4 MB e 65 mil triângulos.</small>
+        {upload && <label>Prévia STL opcional <small>Até 4 MB e 65 mil triângulos.</small>
           <input name="preview" type="file" accept=".stl" />
-        </label>
+        </label>}
         {editing.geometry && <label className="admin-checkbox">
           <input name="removePreview" type="checkbox" /> Remover prévia 3D atual
         </label>}

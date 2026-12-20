@@ -235,6 +235,10 @@ function Gallery() {
   const model = models?.find(entry => entry.id === selected) ?? models?.[0];
   return <section className="shell page">
     <PageTitle eyebrow="Acervo de modelos" title="A Forge em 360°" description="Escolha um modelo para explorar seus detalhes." />
+    <div className="model-actions" style={{ marginBottom: 20 }}>
+      <External className="button" href="https://makerworld.com/en">Explorar modelos no MakerWorld</External>
+      <External className="button" href="https://bambulab.com/en">Bambu Lab</External>
+    </div>
     {!model && <div className="panel empty" role={failure ? 'alert' : 'status'}>
       {failure ? 'Não foi possível carregar o acervo.' : models ? 'Nenhum modelo publicado.' : 'Carregando acervo…'}
     </div>}

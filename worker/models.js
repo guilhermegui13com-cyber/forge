@@ -4,12 +4,12 @@ import { parseModel } from './modelInput.js';
 const limit = limited(6 * 1024 * 1024);
 const retiredDelay = 20 * 60 * 1000;
 
-function output(row) {
+function output(row, previews = false) {
   const base = '/api/models/' + row.id;
   return {
     id: row.id, name: row.name, description: row.description, image: row.image, url: row.external_url,
-    thumbnail: row.asset_key ? base + '/thumbnail?v=' + row.revision : null,
-    geometry: row.asset_key || row.demo_preview ? base + '/preview?v=' + row.revision : null,
+    thumbnail: previews && row.asset_key ? base + '/thumbnail?v=' + row.revision : null,
+    geometry: (previews && row.asset_key) || row.demo_preview ? base + '/preview?v=' + row.revision : null,
   };
 }
 
@@ -17,6 +17,7 @@ const lookup = (env, id) => env.DB.prepare('SELECT * FROM models WHERE id = ?').
 const retire = (db, key, ready) => db.prepare('INSERT OR REPLACE INTO retired_assets VALUES (?, ?)').bind(key, ready);
 
 export async function cleanAssets(env) {
+  if (!env.PREVIEWS) return;
   const db = env.DB;
   const { results } = await db.prepare(`
     SELECT asset_key FROM retired_assets
@@ -35,6 +36,9 @@ export async function cleanAssets(env) {
 
 async function save(context, previous) {
   const input = await context.req.json();
+  if (input?.preview != null && !context.env.PREVIEWS) {
+    return context.json({ error: 'Cadastre o link externo do modelo para usar o acervo gratuito.' }, 400);
+  }
   let model;
   try {
     model = parseModel(input, previous);
@@ -77,7 +81,7 @@ async function save(context, previous) {
   const [saved] = await db.batch(actions);
   context.executionCtx.waitUntil(cleanAssets(env));
   if (!saved.meta.changes) return context.json({ error: 'O modelo mudou. Reabra o cadastro para salvar novamente.' }, 409);
-  return context.json(output({ id, name, description, image, external_url: url, asset_key: key, demo_preview: demo, revision }), previous ? 200 : 201);
+  return context.json(output({ id, name, description, image, external_url: url, asset_key: key, demo_preview: demo, revision }, !!env.PREVIEWS), previous ? 200 : 201);
 }
 
 async function getObject(context, thumbnail) {
@@ -89,7 +93,7 @@ async function getObject(context, thumbnail) {
     if (!demo.ok) return context.body(null, 404);
     return context.body(demo.body, 200, { 'Content-Type': 'application/octet-stream' });
   }
-  if (!row.asset_key) return context.body(null, 404);
+  if (!env.PREVIEWS || !row.asset_key) return context.body(null, 404);
   const file = await env.PREVIEWS.get(row.asset_key + (thumbnail ? '/thumbnail' : '/mesh'));
   if (!file) return context.body(null, 404);
   return context.body(file.body, 200, { 'Content-Type': thumbnail ? 'image/png' : 'application/octet-stream' });
@@ -98,8 +102,9 @@ async function getObject(context, thumbnail) {
 export function registerModels(api) {
   api.get('/models', async context => {
     const { results } = await context.env.DB.prepare('SELECT * FROM models ORDER BY rowid').all();
-    return context.json(results.map(output));
+    return context.json(results.map(row => output(row, !!context.env.PREVIEWS)));
   });
+  api.get('/owner/model-options', authorized, context => context.json({ upload: !!context.env.PREVIEWS }));
   api.get('/models/:id/preview', context => getObject(context, false));
   api.get('/models/:id/thumbnail', context => getObject(context, true));
   api.post('/owner/models', authorized, limit, context => save(context));

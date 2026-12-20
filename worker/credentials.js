@@ -10,6 +10,21 @@ function hash(password, salt) {
   return scryptSync(password, salt, 64, parameters);
 }
 
+function randomPasswordHash(password, salt) {
+  return createHash('sha512').update(salt).update(password).digest();
+}
+
+export function provisionRandom(email) {
+  email = normalizeEmail(email);
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Informe um e-mail válido.');
+  }
+  // A generated 256-bit password has no human-chosen dictionary entropy.
+  const password = randomBytes(32).toString('base64url');
+  const salt = newToken();
+  return { password, credential: { email, salt, hash: randomPasswordHash(password, salt).toString('hex'), scheme: 'random-v1' } };
+}
+
 export function provision(email, password) {
   email = normalizeEmail(email);
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
@@ -30,6 +45,7 @@ export function readCredential(secret) {
 }
 
 export function validCredentials(credential, email, password) {
-  const key = hash(password, credential.salt);
+  const key = credential.scheme === 'random-v1'
+    ? randomPasswordHash(password, credential.salt) : hash(password, credential.salt);
   return timingSafeEqual(key, Buffer.from(credential.hash, 'hex')) && normalizeEmail(email) === credential.email;
 }
